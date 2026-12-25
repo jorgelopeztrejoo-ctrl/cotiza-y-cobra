@@ -126,6 +126,10 @@ table.grid-in input{padding:6px 8px}
 table.grid-in .w-num{width:88px}
 table.grid-in .w-unit{width:80px}
 table.grid-in .w-desc{min-width:220px}
+table.grid-in select{padding:6px 4px;width:116px}
+table.grid-in.mo .w-num{width:78px}
+table.grid-in.mo .w-desc{min-width:150px}
+table.grid-in .u-fija{padding:0 8px;color:var(--ink2);font-size:.95rem}
 table.grid-in td.subt{font-family:var(--f-mono);text-align:right;white-space:nowrap;color:var(--ink2);min-width:92px}
 .empty{padding:34px 16px;text-align:center;color:var(--ink3);border:1px dashed var(--line);border-radius:10px}
 .empty p{max-width:52ch;margin:0 auto 12px}
@@ -407,10 +411,17 @@ function calcVacio(E){
 }
 
 /* ---------- calculations ---------- */
+/* Mano de obra: "hora" (personas × horas × tarifa), "obra" o "unidad" (cantidad × costo). Sin modo = hora. */
+const MO_MODOS = [["hora","Por hora"],["obra","Por obra"],["unidad","Por unidad"]];
+const moModo = r => r.modo === "obra" || r.modo === "unidad" ? r.modo : "hora";
+const moHoras = r => moModo(r) === "hora" ? num(r.personas)*num(r.horas) : 0;
+const moSub = r => moModo(r) === "hora" ? moHoras(r)*num(r.tarifa) : num(r.cant)*num(r.costo);
+const moUnidad = r => moModo(r) === "obra" ? "obra" : (String(r.unidad||"").trim() || "u");
 function calcular(c){
   const E = S.empresa;
-  const mo = c.mo.reduce((s,r)=>s + num(r.personas)*num(r.horas)*num(r.tarifa), 0);
-  const hh = c.mo.reduce((s,r)=>s + num(r.personas)*num(r.horas), 0);
+  const mo = c.mo.reduce((s,r)=>s + moSub(r), 0);
+  const hh = c.mo.reduce((s,r)=>s + moHoras(r), 0);
+  const moFija = c.mo.some(r=>moModo(r) !== "hora" && moSub(r) > 0);
   const mat = c.mat.reduce((s,r)=>s + num(r.cant)*num(r.costo)*(1 + num(r.merma)/100), 0);
   const otros = c.otros.reduce((s,r)=>s + num(r.cant)*num(r.costo), 0);
   const directo = mo + mat + otros;
@@ -423,7 +434,7 @@ function calcular(c){
   const util = precio - costo, margen = precio > 0 ? util/precio : 0, markup = costo > 0 ? util/costo : 0;
   const iva = r2(precio*IVA), total = r2(precio + iva), ret = c.retencion ? r2(precio*0.01) : 0;
   const minM = num(E.margenMin)/100, precioMin = r2(costo/(1-Math.min(minM,.9)));
-  return {mo, hh, mat, otros, directo, ind, imp, costo, sugerido, manual, precio, util, margen, markup, iva, total, ret, recibe:r2(total-ret), precioMin, minM};
+  return {mo, hh, moFija, mat, otros, directo, ind, imp, costo, sugerido, manual, precio, util, margen, markup, iva, total, ret, recibe:r2(total-ret), precioMin, minM};
 }
 function veredicto(R){
   if(R.directo <= 0) return {cls:"v-none", t:"Agrega tus costos", d:"Llena mano de obra, materiales y otros costos para ver el precio."};
@@ -602,13 +613,38 @@ function renderView(){
 
 /* ---------- calculator view ---------- */
 function rowMO(r,i){
-  return `<tr>
-    <td><input type="text" id="mo-${i}-rol" class="w-desc" data-calc="mo:${i}:rol" value="${esc(r.rol)}" placeholder="Puesto" aria-label="Puesto"></td>
+  const m = moModo(r), hora = m === "hora";
+  const sel = `<select id="mo-${i}-modo" data-calc="mo:${i}:modo" aria-label="Forma de cobro">${MO_MODOS.map(([k,t])=>`<option value="${k}" ${k===m?"selected":""}>${t}</option>`).join("")}</select>`;
+  const campos = hora ? `
     <td><input type="number" id="mo-${i}-personas" class="w-num" data-calc="mo:${i}:personas" value="${esc(r.personas)}" min="0" step="1" aria-label="Personas"></td>
     <td><input type="number" id="mo-${i}-horas" class="w-num" data-calc="mo:${i}:horas" value="${esc(r.horas)}" min="0" step="0.5" aria-label="Horas por persona"></td>
-    <td><input type="number" id="mo-${i}-tarifa" class="w-num" data-calc="mo:${i}:tarifa" value="${esc(r.tarifa)}" min="0" step="0.01" aria-label="Costo por hora"></td>
+    <td><input type="number" id="mo-${i}-tarifa" class="w-num" data-calc="mo:${i}:tarifa" value="${esc(r.tarifa)}" min="0" step="0.01" aria-label="Costo por hora"></td>` : `
+    <td><input type="number" id="mo-${i}-cant" class="w-num" data-calc="mo:${i}:cant" value="${esc(r.cant)}" min="0" step="any" aria-label="Cantidad"></td>
+    <td>${m === "obra" ? `<span class="u-fija">obra</span>` : `<input type="text" id="mo-${i}-unidad" class="w-num" data-calc="mo:${i}:unidad" value="${esc(r.unidad)}" list="mo-unidades" placeholder="m², punto…" aria-label="Unidad">`}</td>
+    <td><input type="number" id="mo-${i}-costo" class="w-num" data-calc="mo:${i}:costo" value="${esc(r.costo)}" min="0" step="0.01" aria-label="${m === "obra" ? "Costo por obra" : "Costo por unidad"}"></td>`;
+  return `<tr>
+    <td>${sel}</td>
+    <td><input type="text" id="mo-${i}-rol" class="w-desc" data-calc="mo:${i}:rol" value="${esc(r.rol)}" placeholder="${hora ? "Puesto" : "Trabajo, ej.: instalación eléctrica"}" aria-label="${hora ? "Puesto" : "Trabajo"}"></td>${campos}
     <td class="subt" id="sub-mo-${i}"></td>
     <td><button class="x" data-act="del-row" data-sec="mo" data-i="${i}" aria-label="Quitar fila">×</button></td></tr>`;
+}
+function headMO(rows){
+  const h = rows.every(r=>moModo(r) === "hora"), f = !h && rows.every(r=>moModo(r) !== "hora");
+  const t = h ? ["Puesto","Personas","Horas c/u","Costo/hora"] : f ? ["Trabajo","Cant.","Unidad","Costo unit."] : ["Puesto o trabajo","Pers. / cant.","Horas / unidad","Costo/h o unit."];
+  return `<tr><th>Cobro</th>${t.map(x=>`<th>${x}</th>`).join("")}<th class="r">Subtotal</th><th></th></tr>`;
+}
+function cambiarModoMO(i){
+  const r = S.calc.mo[i], m = moModo(r);
+  if(m !== "hora"){
+    if(r.cant == null) r.cant = 1;
+    if(r.costo == null) r.costo = 0;
+    if(r.unidad == null) r.unidad = "m²";
+  } else {
+    if(r.personas == null) r.personas = 1;
+    if(r.horas == null) r.horas = 0;
+    if(r.tarifa == null) r.tarifa = num(S.empresa.costoHora);
+  }
+  renderView(); const f = $(`#mo-${i}-modo`); if(f) f.focus();
 }
 function rowMat(r,i){
   return `<tr>
@@ -642,10 +678,12 @@ function viewCalc(){
     </section>
     <section class="panel">
       <div class="panel-h"><h2>Mano de obra</h2><span class="sum" id="sum-mo"></span></div>
-      <div class="tbl-wrap"><table class="grid-in"><thead><tr><th>Puesto</th><th>Personas</th><th>Horas c/u</th><th>Costo/hora</th><th class="r">Subtotal</th><th></th></tr></thead>
+      <div class="tbl-wrap"><table class="grid-in mo"><thead>${headMO(c.mo)}</thead>
       <tbody>${c.mo.map(rowMO).join("")}</tbody></table></div>
       <div class="row-actions"><button class="btn sm" data-act="add-row" data-sec="mo">+ Agregar puesto</button><button class="btn sm ghost" data-act="tarifa-emp">Usar costo real de la hora (${money(num(E.costoHora))})</button></div>
-      <p class="hint">Incluye las horas de traslado, compra de repuestos y pruebas: también son horas pagadas. El costo por hora debe ser el <b>real</b> (salario más prestaciones), no solo el salario. Lo calculas en <button class="lnk" data-act="tab" data-tab="empresa">Mi empresa</button>.</p>
+      <datalist id="mo-unidades"><option value="m²"><option value="m³"><option value="m"><option value="punto"><option value="pieza"><option value="equipo"><option value="día"></datalist>
+      <p class="hint"><b>Por obra</b> y <b>por unidad</b>: escribe lo que te cuesta a ti ese trabajo, por ejemplo lo que le pagas a la cuadrilla. Tu ganancia se suma después.</p>
+      <p class="hint"><b>Por hora</b>: incluye las horas de traslado, compra de repuestos y pruebas: también son horas pagadas. El costo por hora debe ser el <b>real</b> (salario más prestaciones), no solo el salario. Lo calculas en <button class="lnk" data-act="tab" data-tab="empresa">Mi empresa</button>.</p>
     </section>
     <section class="panel">
       <div class="panel-h"><h2>Materiales y repuestos</h2><span class="sum" id="sum-mat"></span></div>
@@ -681,7 +719,7 @@ function viewCalc(){
 function renderCalcOut(){
   const box = $("#calc-out"); if(!box) return;
   const c = S.calc, R = calcular(c), V = veredicto(R);
-  c.mo.forEach((r,i)=>{ const e=$("#sub-mo-"+i); if(e) e.textContent = money(num(r.personas)*num(r.horas)*num(r.tarifa)); });
+  c.mo.forEach((r,i)=>{ const e=$("#sub-mo-"+i); if(e) e.textContent = money(moSub(r)); });
   c.mat.forEach((r,i)=>{ const e=$("#sub-mat-"+i); if(e) e.textContent = money(num(r.cant)*num(r.costo)*(1+num(r.merma)/100)); });
   c.otros.forEach((r,i)=>{ const e=$("#sub-otros-"+i); if(e) e.textContent = money(num(r.cant)*num(r.costo)); });
   const sm = (id,v)=>{ const e=$(id); if(e) e.textContent = money(v); };
@@ -691,12 +729,12 @@ function renderCalcOut(){
   if(R.util > 0) segs.push(["Utilidad",R.util,"--seg-util"]);
   const bar = segs.filter(s=>s[1]>0).map(s=>`<i style="width:${(s[1]/den*100).toFixed(2)}%;background:var(${s[2]})" title="${s[0]}: ${money(s[1])}"></i>`).join("")
     + (R.precio < R.costo && R.directo>0 ? `<span class="pmark" style="left:${(R.precio/den*100).toFixed(2)}%"></span>` : "");
-  const pxh = R.hh > 0 ? money(R.precio/R.hh) : "—";
+  const pxh = R.hh > 0 && !R.moFija ? money(R.precio/R.hh) : "—";
   box.innerHTML = `
     <div class="head"><h3>Hoja de costos</h3><span>${R.manual!=null?"Precio manual":"Precio sugerido"}</span></div>
     <div class="verdict ${V.cls}"><strong>${V.t}</strong><span>${V.d}</span></div>
     <dl class="ledger">
-      <div><dt>Mano de obra<small>${fnum(R.hh)} h-h</small></dt><dd>${money(R.mo)}</dd></div>
+      <div><dt>Mano de obra<small>${[R.hh > 0 || !R.moFija ? fnum(R.hh)+" h-h" : "", R.moFija ? "trabajo por obra" : ""].filter(Boolean).join(" + ")}</small></dt><dd>${money(R.mo)}</dd></div>
       <div><dt>Materiales y repuestos</dt><dd>${money(R.mat)}</dd></div>
       <div><dt>Otros costos directos</dt><dd>${money(R.otros)}</dd></div>
       <div class="sub"><dt>Costo directo</dt><dd>${money(R.directo)}</dd></div>
@@ -732,7 +770,9 @@ function calcToQuote(){
   const f = R.precio / R.directo;
   let lineas = [];
   if(c.detalle){
-    c.mo.forEach(r=>{ const h = num(r.personas)*num(r.horas); if(h>0 && num(r.tarifa)>0) lineas.push({desc:`Mano de obra: ${r.rol||"técnico"}${num(r.personas)>1?` (${fnum(num(r.personas))} personas)`:""}`, cant:h, unidad:"h", pu:r2(num(r.tarifa)*f)}); });
+    c.mo.forEach(r=>{
+      if(moModo(r) !== "hora"){ if(moSub(r)>0) lineas.push({desc:`Mano de obra${String(r.rol||"").trim() ? ": "+r.rol : ""}`, cant:num(r.cant), unidad:moUnidad(r), pu:r2(num(r.costo)*f)}); return; }
+      const h = moHoras(r); if(h>0 && num(r.tarifa)>0) lineas.push({desc:`Mano de obra: ${r.rol||"técnico"}${num(r.personas)>1?` (${fnum(num(r.personas))} personas)`:""}`, cant:h, unidad:"h", pu:r2(num(r.tarifa)*f)}); });
     c.mat.forEach(r=>{ if(num(r.cant)>0 && num(r.costo)>0) lineas.push({desc:r.desc||"Material", cant:num(r.cant), unidad:r.unidad||"u", pu:r2(num(r.costo)*(1+num(r.merma)/100)*f)}); });
     c.otros.forEach(r=>{ if(num(r.cant)>0 && num(r.costo)>0) lineas.push({desc:r.desc||"Servicio", cant:num(r.cant), unidad:r.unidad||"u", pu:r2(num(r.costo)*f)}); });
     const diff = r2(R.precio - lineas.reduce((s,l)=>s+l.cant*l.pu,0));
@@ -1222,6 +1262,7 @@ document.addEventListener("input", e=>{
   if(t.dataset.calc){
     const p = t.dataset.calc.split(":");
     if(p.length === 3) S.calc[p[0]][+p[1]][p[2]] = val; else S.calc[p[0]] = val;
+    if(p[0] === "mo" && p[2] === "modo") cambiarModoMO(+p[1]);
     renderCalcOut();
   } else if(t.dataset.q){
     setPath(S.edit, t.dataset.q, val); S.editDirty = true; updateEditor();
